@@ -13,6 +13,8 @@ const path = require("path");
 const ROOT = path.join(__dirname, "..");
 const manifestPath = path.join(ROOT, "manifest.json");
 const packagePath = path.join(ROOT, "package.json");
+// The Chrome / Brave MV3 manifest ships the same version as the Firefox one.
+const chromeManifestPath = path.join(ROOT, "chrome", "manifest.json");
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 const current = manifest.version;
@@ -58,6 +60,7 @@ if (cmp <= 0) {
 for (const [file, filePath] of [
   ["manifest.json", manifestPath],
   ["package.json", packagePath],
+  ["chrome/manifest.json", chromeManifestPath],
 ]) {
   const json = JSON.parse(fs.readFileSync(filePath, "utf8"));
   json.version = next;

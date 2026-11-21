@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "Reddit Slideshow",
+  "version": "0.4.0",
+  "description": "View Reddit posts in a fullscreen slideshow",
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png"
+  },
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://*.redd.it/*",
+    "*://*.reddit.com/*",
+    "*://*.imgur.com/*",
+    "*://*.redgifs.com/*",
+    "*://*.youtube.com/*",
+    "*://*.gfycat.com/*",
+    "*://*.streamable.com/*"
+  ],
+  "action": {
+    "default_icon": "icons/icon-48.png",
+    "default_title": "Reddit Slideshow",
+    "default_popup": "popup/popup.html"
+  },
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.reddit.com/*"
+      ],
+      "js": [
+        "compat/browser-shim.js",
+        "content/overlay.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "slideshow/slideshow.html"
+      ],
+      "matches": [
+        "*://*.reddit.com/*"
+      ]
+    }
+  ]
+}

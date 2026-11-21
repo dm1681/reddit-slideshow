@@ -6,8 +6,14 @@ graphify-out/
 # Build output — XPI and ZIP artifacts are attached to releases, not committed
 web-ext-artifacts/
 
+# Chrome / Brave unpacked build, assembled by npm run build:chrome
+dist/
+
 # Generated at release time and attached to the release, not tracked
 updates.json
 
 # AMO signing credentials. Never commit these; they sign code as you.
 .env
+
+# web-ext run profile (npm start): holds the Reddit login, never commit or ship it
+reddit-slideshow-dev/

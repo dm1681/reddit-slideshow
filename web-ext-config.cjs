@@ -16,6 +16,13 @@ module.exports = {
     // trip AMO's validator, and none of it belongs in a shipped add-on.
     "graphify-out",
     "web-ext-artifacts",
+    // The `npm start` Firefox profile, with the Reddit login in it.
+    "reddit-slideshow-dev",
+    // The Chrome / Brave MV3 build: its manifest source and the assembled copy.
+    // Neither belongs in the Firefox XPI, and a second manifest.json in the
+    // source tree would confuse the validator.
+    "chrome",
+    "dist",
     "package.json",
     "package-lock.json",
     "web-ext-config.cjs",
