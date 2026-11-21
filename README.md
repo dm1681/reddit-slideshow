@@ -130,6 +130,25 @@ To load a working copy by hand: `about:debugging#/runtime/this-firefox` →
 *Load Temporary Add-on…* → pick `manifest.json`. This lasts until you restart
 Firefox.
 
+### Chrome and Brave (unpacked, Manifest V3)
+
+```sh
+npm run build:chrome   # assembles dist/chrome/ (gitignored)
+```
+
+Then `brave://extensions` (or `chrome://extensions`) → *Developer mode* →
+*Load unpacked* → pick `dist/chrome`. Rebuild and press the card's reload
+button after a change. Reddit tabs that were open before the extension loaded
+need a refresh before the content script is there.
+
+The Chrome build is the same source with `chrome/manifest.json` (MV3) and
+`chrome/service-worker.js` in place of the Firefox manifest.
+`compat/browser-shim.js` maps `browser.*` onto `chrome.*` and does nothing in
+Firefox. The background is a service worker that Chrome stops after ~30 s
+idle, so there the session is mirrored to `storage.session` and restored on
+the next message. That is why only the Chrome manifest asks for the `storage`
+permission. `npm run bump` updates both manifests.
+
 ### Zen
 
 Zen is a Firefox fork, so `web-ext` drives it once pointed at the binary inside

@@ -9,6 +9,56 @@ let session = null;
 let redgifsToken = null;
 let redgifsTokenExpiry = 0;
 
+// --- Surviving a service-worker restart (Chrome / Brave only) ---
+//
+// Firefox runs this file as a persistent MV2 background page, so the state
+// above lives as long as the browser does. Chrome's MV3 service worker is
+// stopped after ~30 s without an event — a viewer watching one long video
+// came back to "No active session". So there the session and the redgifs
+// token are mirrored to storage.session (memory-only, cleared when the browser
+// closes) and read back when a restarted worker handles its first message.
+//
+// Firefox's manifest has no `storage` permission — adding one is a permission
+// change on a listed AMO add-on — so there browser.storage is absent and all
+// of this is a no-op.
+const sessionStore = (browser.storage && browser.storage.session) || null;
+let restorePromise = null;
+
+// Once per worker. Every message waits on this before it is handled, so no
+// handler reads or writes `session` ahead of the stored copy.
+function restoreState() {
+  if (!sessionStore) return null;
+  if (!restorePromise) {
+    restorePromise = sessionStore
+      .get(["session", "redgifs"])
+      .then((stored) => {
+        if (session === null && stored.session) {
+          // Nothing in flight survives a restart, so neither does its flag — a
+          // stored `loading: true` would block every later refill.
+          session = { ...stored.session, loading: false };
+        }
+        if (!redgifsToken && stored.redgifs) {
+          redgifsToken = stored.redgifs.token;
+          redgifsTokenExpiry = stored.redgifs.expiry;
+        }
+      })
+      .catch((e) => {
+        console.error("[reddit-slideshow] could not restore session:", e);
+      });
+  }
+  return restorePromise;
+}
+
+// Called after every change to `session`. It writes whatever is current, so a
+// late write can never store a session that has since been replaced.
+function persistSession() {
+  if (!sessionStore) return;
+  const write = session ? sessionStore.set({ session }) : sessionStore.remove("session");
+  write.catch((e) => {
+    console.error("[reddit-slideshow] could not persist session:", e);
+  });
+}
+
 // A redgifs request that never answers used to stall resolution indefinitely.
 // Nothing here is worth waiting on longer than this — a post that misses the
 // window just stays on its embed fallback.
@@ -25,6 +75,13 @@ async function getRedgifsToken() {
   const data = await resp.json();
   redgifsToken = data.token || data.access_token;
   redgifsTokenExpiry = Date.now() + (data.expires_in || 3600) * 1000 - 60000;
+  if (sessionStore) {
+    sessionStore
+      .set({ redgifs: { token: redgifsToken, expiry: redgifsTokenExpiry } })
+      .catch(() => {
+        // Only costs a fresh token after a restart
+      });
+  }
   return redgifsToken;
 }
 
@@ -89,6 +146,7 @@ function resolvePostsInPlace(sess, offset) {
         .then((resolved) => {
           if (session !== sess || resolved === post) return;
           sess.posts[index] = resolved;
+          persistSession();
           broadcastPosts(sess);
         })
         .catch(() => {
@@ -124,6 +182,17 @@ function broadcastPosts(sess) {
 // --- Message API ---
 
 browser.runtime.onMessage.addListener((message, sender) => {
+  // In Chrome a restarted worker reads its session back first. All messages
+  // wait on the one shared promise, so they are still handled in arrival
+  // order — the startInFlight handshake below depends on that. Firefox has
+  // nothing to restore and dispatches directly, exactly as before.
+  const restoring = restoreState();
+  return restoring
+    ? restoring.then(() => handleMessage(message, sender))
+    : handleMessage(message, sender);
+});
+
+function handleMessage(message, sender) {
   switch (message.type) {
     case "startSlideshow":
       return handleStartSlideshow();
@@ -145,7 +214,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
     default:
       return Promise.resolve({ error: "Unknown message type" });
   }
-});
+}
 
 // The slideshow iframe loads (and requests state) while startSlideshow is
 // still running — getCurrentState must wait for it, or it reads an empty session.
@@ -167,6 +236,7 @@ async function doStartSlideshow() {
 
   const tabs = await browser.tabs.query({ active: true, currentWindow: true });
   if (tabs.length === 0) {
+    persistSession();
     return { error: "No active tab" };
   }
 
@@ -196,10 +266,12 @@ async function doStartSlideshow() {
           console.error("[reddit-slideshow] resolvePostsInPlace failed:", e);
         });
     }
+    persistSession();
     return { success: true, postCount: session.posts.length };
   } catch (e) {
     console.error("[reddit-slideshow] scrapeAndStart error:", e);
     session = null;
+    persistSession();
     return { error: "Could not start slideshow. Make sure you're on a Reddit page." };
   }
 }
@@ -239,36 +311,40 @@ async function handleGetCurrentState() {
 async function handleGetPosts(message) {
   if (!session) return { error: "No active session" };
 
+  // The session this request started with. The refill awaits the Reddit tab,
+  // and a close or a fresh start in the meantime must neither have this
+  // tab's posts written into it nor crash the finally on a null `session`.
+  const sess = session;
   const { startIndex, count } = message;
 
-  if (startIndex + count >= session.posts.length - 5 && !session.loading && !session.exhausted) {
-    session.loading = true;
+  if (startIndex + count >= sess.posts.length - 5 && !sess.loading && !sess.exhausted) {
+    sess.loading = true;
     try {
-      const result = await browser.tabs.sendMessage(session.tabId, { type: "loadMore" });
+      const result = await browser.tabs.sendMessage(sess.tabId, { type: "loadMore" });
       if (result && result.posts) {
-        const existingIds = new Set(session.posts.map((p) => p.id));
+        const existingIds = new Set(sess.posts.map((p) => p.id));
         const newPosts = result.posts.filter((p) => !existingIds.has(p.id));
         if (newPosts.length === 0) {
-          session.exhausted = true;
+          sess.exhausted = true;
         } else {
           // Appended first, resolved after: waiting on redgifs here would hold
           // up the refill the slideshow is already asking for.
-          const offset = session.posts.length;
-          session.posts.push(...newPosts);
-          const sess = session;
+          const offset = sess.posts.length;
+          sess.posts.push(...newPosts);
           resolvePostsInPlace(sess, offset).catch(() => {
             // Individual failures are already handled per post
           });
         }
       }
     } catch (e) {
-      session.exhausted = true;
+      sess.exhausted = true;
     } finally {
-      session.loading = false;
+      sess.loading = false;
     }
+    if (session === sess) persistSession();
   }
 
-  return { posts: session.posts, total: session.posts.length, exhausted: session.exhausted };
+  return { posts: sess.posts, total: sess.posts.length, exhausted: sess.exhausted };
 }
 
 // Save and vote have to happen in the Reddit tab: only there is the request
@@ -290,6 +366,7 @@ async function relayToTab(message) {
             }
           : post
       );
+      persistSession();
     }
     return result || { error: "No response from the Reddit tab" };
   } catch (e) {
@@ -342,6 +419,7 @@ async function handleCloseSlideshow() {
     }
   }
   session = null;
+  persistSession();
   return { success: true };
 }
 

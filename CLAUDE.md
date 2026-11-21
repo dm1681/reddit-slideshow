@@ -4,13 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Reddit Slideshow is a Firefox browser extension that lets users view Reddit content (images, videos, text posts) in a fullscreen slideshow format. It extracts posts from any subreddit or feed and presents them one at a time with navigation controls.
+Reddit Slideshow is a browser extension for Firefox (published on AMO) and Chrome / Brave (loaded unpacked from `dist/chrome`) that lets users view Reddit content (images, videos, text posts) in a fullscreen slideshow format. It extracts posts from any subreddit or feed and presents them one at a time with navigation controls.
 
 ## Tech Stack
 
-- **Extension type**: Firefox WebExtension (Manifest V2 for Firefox compatibility)
+- **Extension type**: WebExtension — Manifest V2 for Firefox (`manifest.json`), Manifest V3 for Chrome / Brave (`chrome/manifest.json`), one shared source
 - **Languages**: JavaScript, HTML, CSS
-- **Build**: No build step required — raw WebExtension loaded via `about:debugging`
+- **Build**: none for Firefox (the repo root is the add-on); `npm run build:chrome` assembles `dist/chrome/` for Chrome / Brave
 
 ## Development Setup
 
@@ -58,6 +58,28 @@ versions stay in step.
     everything it scheduled (see `test/test-auto-advance.js`)
 - `background/` — Background script handling Reddit API calls and state management
 - `content/` — Content scripts injected into Reddit pages (if needed for context-aware launching)
+- `chrome/`, `compat/`, `scripts/build-chrome.mjs` — the Chrome / Brave MV3 build
+  (`npm run build:chrome` → `dist/chrome/`, see README.md). Shared source keeps
+  using `browser.*`; `compat/browser-shim.js` supplies it in Chromium. Never
+  touch the Firefox `manifest.json` for Chrome's sake. Chrome-only needs go in
+  `chrome/manifest.json`, for example its `storage` permission, which backs the
+  service-worker session restore in `background.js`.
+
+### Keeping Firefox and Chrome / Brave in sync
+
+Both browsers run the same source, so every change ships to both. What can
+drift is packaging, and `npm test` (`test/test-chrome-sync.js`) fails when it does:
+- A change to `manifest.json` (permissions, content scripts, web-accessible
+  resources, popup, icons, background scripts) needs the matching change in
+  `chrome/manifest.json`; `chrome/service-worker.js` must import every
+  background script.
+- A new top-level runtime folder goes in `RUNTIME_DIRS` in
+  `scripts/build-chrome.mjs` (or in `ignoreFiles` in `web-ext-config.cjs`).
+- `npm run bump` writes the version into both manifests.
+- After a change, run `npm run build:chrome` and press reload on the card in
+  `brave://extensions`. Check a user-visible change in both browsers.
+- Chrome-only permissions are listed in `CHROME_ONLY_PERMISSIONS` in the
+  sync test, each with its reason; adding one is a deliberate edit there.
 
 ### Settings storage
 
@@ -86,6 +108,6 @@ flags; only ever add them.
 
 - Reddit's public JSON API requires no authentication — append `.json` to any listing URL
 - Rate limiting: Reddit limits unauthenticated requests; cache responses and batch fetches
-- Firefox extensions use Manifest V2 (`browser.*` APIs with promises), not Manifest V3
+- Shared code uses `browser.*` with promises (Firefox MV2); in Chrome / Brave `compat/browser-shim.js` supplies it, so never call `chrome.*` directly
 - Media types to handle: images (jpg/png/gif), videos (v.redd.it, gifv), galleries, text/self posts, and external links
 - Cross-origin requests require `permissions` in manifest.json for reddit.com domains
