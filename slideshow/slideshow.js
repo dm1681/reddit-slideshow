@@ -349,6 +349,49 @@
     peekFill(peekNextPane, posts[currentIndex + 1] || null);
   }
 
+  // The post gets the whole window, so a peek may only stand in space the
+  // post leaves empty: beside a portrait picture, or around a card. It never
+  // covers the media and the media never shrinks for it.
+  function updatePeekRoom() {
+    const media = contentContainer.querySelector(
+      ":scope > img, :scope > video, :scope > iframe"
+    );
+    let room = true;
+    if (media) {
+      const w = media.naturalWidth || media.videoWidth || 0;
+      const h = media.naturalHeight || media.videoHeight || 0;
+      // An embed fills the stage; media still loading has no size yet.
+      room = false;
+      if (w && h) {
+        const pictureWidth = Math.min(media.clientWidth, (media.clientHeight * w) / h);
+        const side = (window.innerWidth - pictureWidth) / 2;
+        // The same clamps as --peek-w and --peek-gap in slideshow.css.
+        const vw = window.innerWidth / 100;
+        const peekW = Math.min(220, Math.max(90, 13 * vw));
+        const peekGap = Math.min(24, Math.max(8, 1.5 * vw));
+        room = side >= peekW + peekGap * 2;
+      }
+    }
+    document.body.classList.toggle("peek-room", room);
+  }
+
+  // The renderers own the container's children and swap them freely, so watch
+  // the container rather than asking each one to report. Media events do not
+  // bubble; capture sees them.
+  new MutationObserver(updatePeekRoom).observe(contentContainer, { childList: true });
+  contentContainer.addEventListener("load", updatePeekRoom, true);
+  contentContainer.addEventListener("loadedmetadata", updatePeekRoom, true);
+  window.addEventListener("resize", updatePeekRoom);
+  updatePeekRoom();
+
+  // A video's native controls sit just above the console, whose height varies
+  // with the title and the window.
+  const consoleEl = document.getElementById("console");
+  new ResizeObserver(() => {
+    const space = Math.ceil(window.innerHeight - consoleEl.offsetTop);
+    document.documentElement.style.setProperty("--console-space", `${space}px`);
+  }).observe(consoleEl);
+
   peekPrevPane.addEventListener("click", goPrev);
   peekNextPane.addEventListener("click", goNext);
 
@@ -390,9 +433,8 @@
       showMessage(`Unsupported content type: ${post.type}`);
     }
 
-    // A video carries Firefox's own control bar along its bottom edge, which
-    // would otherwise sit underneath the console. Only videos pay the
-    // clearance; a still keeps the whole frame.
+    // A video carries the browser's own control bar along its bottom edge,
+    // which would otherwise sit underneath the console.
     // Only a video with a native control bar needs the clearance. A gif has
     // controls off, so it keeps the whole frame.
     document.body.classList.toggle(
